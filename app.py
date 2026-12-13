@@ -241,3 +241,30 @@ if auto_refresh:
     time.sleep(60)
     run_ingestion(topic)
     st.rerun()
+
+# --- CREATED BY & LINKEDIN FOOTER ---
+st.sidebar.divider()
+st.sidebar.markdown(
+    """
+    <div style="text-align: center; font-size: 13px; color: #94A3B8;">
+        Created by <b>Shubham Gunjal</b><br>
+        <a href="https://www.linkedin.com/in/shubham-gunjal-561430324" target="_blank" style="color: #0A66C2; font-weight: 600; text-decoration: none;">
+            🔗 Connect on LinkedIn
+        </a>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.divider()
+st.markdown(
+    """
+    <div style="text-align: center; padding: 10px; font-size: 14px; color: #94A3B8;">
+        Created by <b style="color: #FAFAFA;">Shubham Gunjal</b> • 
+        <a href="https://www.linkedin.com/in/shubham-gunjal-561430324" target="_blank" style="color: #FF6B35; text-decoration: none;">
+            LinkedIn Profile
+        </a>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
