@@ -89,4 +89,3 @@ class SentimentDB:
     def clear_topic(self, topic: str):
         with self._get_conn() as conn:
             conn.execute("DELETE FROM posts WHERE LOWER(topic) = LOWER(?)", (topic.strip(),))
-```[cite: 7]
