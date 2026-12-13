@@ -241,6 +241,3 @@ if auto_refresh:
     time.sleep(60)
     run_ingestion(topic)
     st.rerun()
-```[cite: 3]
-
----
