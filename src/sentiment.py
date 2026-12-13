@@ -90,4 +90,3 @@ class PoliticalSentimentEngine:
             return kw_df.sort_values("score", ascending=False).head(top_n)
         except ValueError:
             return pd.DataFrame(columns=["keyword", "score"])
-```[cite: 5]
