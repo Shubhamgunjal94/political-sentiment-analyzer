@@ -1,4 +1,3 @@
-
 import sqlite3
 from datetime import datetime, timezone
 from typing import List, Dict
@@ -28,6 +27,8 @@ class SentimentDB:
                     published_at TEXT,
                     collected_at TEXT,
                     sentiment_label TEXT,
+                    emotion_label TEXT DEFAULT 'Neutral / Factual',
+                    policy_theme TEXT DEFAULT 'General Politics',
                     compound_score REAL,
                     pos_score REAL,
                     neu_score REAL,
@@ -35,6 +36,13 @@ class SentimentDB:
                 )
                 """
             )
+            # Safely migrate existing tables if upgraded from earlier version
+            cols = [row[1] for row in conn.execute("PRAGMA table_info(posts)").fetchall()]
+            if "emotion_label" not in cols:
+                conn.execute("ALTER TABLE posts ADD COLUMN emotion_label TEXT DEFAULT 'Neutral / Factual'")
+            if "policy_theme" not in cols:
+                conn.execute("ALTER TABLE posts ADD COLUMN policy_theme TEXT DEFAULT 'General Politics'")
+
             conn.execute("CREATE INDEX IF NOT EXISTS idx_topic ON posts(topic)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_collected ON posts(collected_at)")
 
@@ -50,8 +58,9 @@ class SentimentDB:
                         INSERT OR IGNORE INTO posts (
                             topic, source_type, source_name, title, text_clean,
                             url, published_at, collected_at, sentiment_label,
+                            emotion_label, policy_theme,
                             compound_score, pos_score, neu_score, neg_score
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             r["topic"],
@@ -63,6 +72,8 @@ class SentimentDB:
                             r["published_at"],
                             r.get("collected_at", datetime.now(timezone.utc).isoformat()),
                             r["sentiment_label"],
+                            r.get("emotion_label", "Neutral / Factual"),
+                            r.get("policy_theme", "General Politics"),
                             r["compound_score"],
                             r["pos_score"],
                             r["neu_score"],
