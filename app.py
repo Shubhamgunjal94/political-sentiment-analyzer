@@ -30,9 +30,35 @@ COLOR_MAP = {
     "Negative": "#EF4444",
 }
 
+LINKEDIN_URL = "https://www.linkedin.com/in/shubham-gunjal-561430324"
+CREATOR_NAME = "Shubham Gunjal"
+
+
+def run_ingestion(target_topic: str, region_code: str, limit_per_source: int):
+    with st.spinner(f"Fetching live news & social posts for '{target_topic}'..."):
+        raw_records = collect_live_data(topic=target_topic, region=region_code, max_per_source=limit_per_source)
+        scored_records = engine.enrich_records(raw_records)
+        added = db.insert_records(scored_records)
+    return len(raw_records), added
+
+
+def prepare_df(raw_df: pd.DataFrame, source_choice: str) -> pd.DataFrame:
+    df = raw_df if source_choice == "All Sources" else raw_df[raw_df["source_type"] == source_choice]
+    df = df.copy()
+    df["published_dt"] = pd.to_datetime(df["published_at"], errors="coerce", utc=True)
+    if "emotion_label" not in df.columns or df["emotion_label"].isna().all():
+        df["emotion_label"] = df.apply(
+            lambda r: engine.detect_emotion(r.get("text_clean") or r.get("title", ""), r["sentiment_label"]),
+            axis=1,
+        )
+    if "policy_theme" not in df.columns or df["policy_theme"].isna().all():
+        df["policy_theme"] = df["title"].fillna("").apply(engine.detect_policy_theme)
+    return df
+
+
 # --- SIDEBAR CONTROLS ---
 st.sidebar.title("🗳️ Live Control Panel")
-st.sidebar.markdown("Collect real-time political news & social media posts and monitor public sentiment.")
+st.sidebar.markdown("Monitor live political sentiment, policy themes, emotions & head-to-head trends.")
 
 preset_topics = [
     "Indian Elections",
@@ -41,12 +67,17 @@ preset_topics = [
     "AI Regulation Policy",
     "Custom Topic...",
 ]
-selected_preset = st.sidebar.selectbox("Choose Political Topic", preset_topics)
+selected_preset = st.sidebar.selectbox("Primary Political Topic", preset_topics)
 
 if selected_preset == "Custom Topic...":
-    topic = st.sidebar.text_input("Enter Political Topic / Leader / Bill", value="Maharashtra Politics")
+    topic = st.sidebar.text_input("Enter Primary Topic / Leader / Bill", value="Maharashtra Politics")
 else:
     topic = selected_preset
+
+compare_mode = st.sidebar.toggle("⚔️ Head-to-Head Comparison Mode", value=False)
+compare_topic = ""
+if compare_mode:
+    compare_topic = st.sidebar.text_input("Compare Against Topic / Leader / Party", value="Opposition Policy India")
 
 region = st.sidebar.selectbox("News Region", ["IN", "US"], index=0)
 max_items = st.sidebar.slider("Max Posts per Source", min_value=10, max_value=50, value=30, step=5)
@@ -61,8 +92,8 @@ st.sidebar.divider()
 st.sidebar.subheader("🧪 Live Text Tester")
 sample_text = st.sidebar.text_area(
     "Test any political statement or headline:",
-    placeholder="e.g., The new infrastructure bill will boost jobs and economic growth across states.",
-    height=90,
+    placeholder="e.g., New welfare yojana and infrastructure vikas boost jobs across districts.",
+    height=85,
 )
 if st.sidebar.button("Analyze Text", use_container_width=True) and sample_text.strip():
     res = engine.predict_single(sample_text.strip())
@@ -73,65 +104,120 @@ if st.sidebar.button("Analyze Text", use_container_width=True) and sample_text.s
         unsafe_allow_html=True,
     )
     st.sidebar.caption(
-        f"Pos: {res['pos_score']} | Neu: {res['neu_score']} | Neg: {res['neg_score']}"
+        f"Emotion: {res['emotion_label']} | Theme: {res['policy_theme']}"
     )
 
 if clear_clicked and topic.strip():
     db.clear_topic(topic)
     st.sidebar.success(f"Cleared stored records for '{topic}'.")
 
-
-def run_ingestion(target_topic: str):
-    with st.spinner(f"Fetching live news & social posts for '{target_topic}'..."):
-        raw_records = collect_live_data(topic=target_topic, region=region, max_per_source=max_items)
-        scored_records = engine.enrich_records(raw_records)
-        added = db.insert_records(scored_records)
-    return len(raw_records), added
-
-
+# --- INGESTION ---
 existing_df = db.fetch_by_topic(topic)
 if fetch_clicked or existing_df.empty:
-    fetched_count, inserted_count = run_ingestion(topic)
+    fetched_count, inserted_count = run_ingestion(topic, region, max_items)
     existing_df = db.fetch_by_topic(topic)
     if fetch_clicked:
         st.toast(f"Fetched {fetched_count} items ({inserted_count} new added).", icon="✅")
 
-# --- MAIN DASHBOARD ---
+# --- HEADER ---
 st.title("📊 Real-Time Political Sentiment Analyzer")
-st.caption(f"Tracking Topic: **{topic}** | Last Updated: `{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}`")
+st.caption(f"Primary Topic: **{topic}** | Last Updated: `{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}`")
 
 if existing_df.empty:
-    st.warning("No live articles or posts found for this query right now. Try a broader political keyword or click 'Fetch Live'.")
+    st.warning("No live articles or posts found for this query right now. Try a broader keyword or click 'Fetch Live'.")
     st.stop()
 
 source_options = ["All Sources"] + sorted(existing_df["source_type"].unique().tolist())
 selected_source = st.radio("Filter Feed Source:", source_options, horizontal=True)
+df = prepare_df(existing_df, selected_source)
 
-df = existing_df if selected_source == "All Sources" else existing_df[existing_df["source_type"] == selected_source]
-df = df.copy()
-df["published_dt"] = pd.to_datetime(df["published_at"], errors="coerce", utc=True)
+# --- SPIKE / ANOMALY ALERT BANNER ---
+neg_ratio = (df["sentiment_label"] == "Negative").mean()
+pos_ratio = (df["sentiment_label"] == "Positive").mean()
+avg_compound = df["compound_score"].mean()
+
+if neg_ratio >= 0.45:
+    st.error(
+        f"⚠️ **High Negative Sentiment Alert:** {neg_ratio*100:.1f}% of tracked posts for **{topic}** are Negative "
+        f"(Net Sentiment Index: `{avg_compound:+.3f}`)."
+    )
+elif pos_ratio >= 0.45:
+    st.success(
+        f"📈 **Positive Momentum Detected:** {pos_ratio*100:.1f}% of tracked posts for **{topic}** are Positive "
+        f"(Net Sentiment Index: `{avg_compound:+.3f}`)."
+    )
 
 # --- KPI ROW ---
 total_posts = len(df)
-pos_pct = (df["sentiment_label"] == "Positive").mean() * 100
+pos_pct = pos_ratio * 100
 neu_pct = (df["sentiment_label"] == "Neutral").mean() * 100
-neg_pct = (df["sentiment_label"] == "Negative").mean() * 100
-avg_compound = df["compound_score"].mean()
+neg_pct = neg_ratio * 100
+top_theme = df["policy_theme"].mode()[0] if not df["policy_theme"].empty else "General Politics"
 
-k1, k2, k3, k4, k5 = st.columns(5)
-k1.metric("Total Tracked Posts", f"{total_posts}")
+k1, k2, k3, k4, k5, k6 = st.columns(6)
+k1.metric("Tracked Posts", f"{total_posts}")
 k2.metric("Positive Share", f"{pos_pct:.1f}%")
 k3.metric("Neutral Share", f"{neu_pct:.1f}%")
 k4.metric("Negative Share", f"{neg_pct:.1f}%")
-k5.metric("Net Sentiment Index", f"{avg_compound:+.3f}")
+k5.metric("Net Sentiment", f"{avg_compound:+.3f}")
+k6.metric("Top Policy Theme", top_theme)
 
 st.divider()
 
-# --- CHARTS ROW 1 ---
-c1, c2 = st.columns([1, 1.4])
+# --- HEAD-TO-HEAD COMPARISON SECTION ---
+if compare_mode and compare_topic.strip():
+    comp_existing = db.fetch_by_topic(compare_topic.strip())
+    if fetch_clicked or comp_existing.empty:
+        run_ingestion(compare_topic.strip(), region, max_items)
+        comp_existing = db.fetch_by_topic(compare_topic.strip())
+
+    if not comp_existing.empty:
+        comp_df = prepare_df(comp_existing, selected_source)
+        st.subheader(f"⚔️ Head-to-Head: {topic} vs. {compare_topic.strip()}")
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(f"{topic} Net Index", f"{df['compound_score'].mean():+.3f}", f"{len(df)} posts")
+        m2.metric(
+            f"{compare_topic.strip()} Net Index",
+            f"{comp_df['compound_score'].mean():+.3f}",
+            f"{len(comp_df)} posts",
+        )
+        m3.metric(f"{topic} Positive %", f"{(df['sentiment_label'] == 'Positive').mean()*100:.1f}%")
+        m4.metric(
+            f"{compare_topic.strip()} Positive %",
+            f"{(comp_df['sentiment_label'] == 'Positive').mean()*100:.1f}%",
+        )
+
+        combined_comp = pd.concat(
+            [
+                df.assign(Entity=topic),
+                comp_df.assign(Entity=compare_topic.strip()),
+            ],
+            ignore_index=True,
+        )
+        comp_summary = (
+            combined_comp.groupby(["Entity", "sentiment_label"])
+            .size()
+            .reset_index(name="Count")
+        )
+        fig_h2h = px.bar(
+            comp_summary,
+            x="Entity",
+            y="Count",
+            color="sentiment_label",
+            barmode="group",
+            color_discrete_map=COLOR_MAP,
+            labels={"Count": "Post Volume", "sentiment_label": "Sentiment"},
+        )
+        fig_h2h.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=340)
+        st.plotly_chart(fig_h2h, use_container_width=True)
+        st.divider()
+
+# --- CHARTS ROW 1: SENTIMENT & EMOTION ---
+c1, c2, c3 = st.columns([1, 1.1, 1.1])
 
 with c1:
-    st.subheader("Sentiment Distribution")
+    st.subheader("Sentiment Split")
     dist_df = df["sentiment_label"].value_counts().reset_index()
     dist_df.columns = ["Sentiment", "Count"]
     fig_pie = px.pie(
@@ -142,32 +228,48 @@ with c1:
         color="Sentiment",
         color_discrete_map=COLOR_MAP,
     )
-    fig_pie.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=350)
+    fig_pie.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=330)
     st.plotly_chart(fig_pie, use_container_width=True)
 
 with c2:
-    st.subheader("News vs. Social Media Sentiment")
-    comp_df = (
-        existing_df.groupby(["source_type", "sentiment_label"])
+    st.subheader("Public Emotion Breakdown")
+    emo_df = df["emotion_label"].value_counts().reset_index()
+    emo_df.columns = ["Emotion", "Count"]
+    fig_emo = px.bar(
+        emo_df.sort_values("Count", ascending=True),
+        x="Count",
+        y="Emotion",
+        orientation="h",
+        color="Emotion",
+        labels={"Count": "Posts", "Emotion": ""},
+    )
+    fig_emo.update_layout(showlegend=False, margin=dict(t=20, b=20, l=10, r=10), height=330)
+    st.plotly_chart(fig_emo, use_container_width=True)
+
+with c3:
+    st.subheader("Policy & Issue Themes")
+    theme_df = (
+        df.groupby(["policy_theme", "sentiment_label"])
         .size()
         .reset_index(name="Count")
     )
-    fig_bar = px.bar(
-        comp_df,
-        x="source_type",
-        y="Count",
+    fig_theme = px.bar(
+        theme_df,
+        x="Count",
+        y="policy_theme",
         color="sentiment_label",
-        barmode="group",
+        orientation="h",
+        barmode="stack",
         color_discrete_map=COLOR_MAP,
-        labels={"source_type": "Platform", "sentiment_label": "Sentiment"},
+        labels={"policy_theme": "", "Count": "Posts", "sentiment_label": "Sentiment"},
     )
-    fig_bar.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=350)
-    st.plotly_chart(fig_bar, use_container_width=True)
+    fig_theme.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=330)
+    st.plotly_chart(fig_theme, use_container_width=True)
 
-# --- CHARTS ROW 2: TIME SERIES & KEYWORDS ---
-c3, c4 = st.columns([1.4, 1])
+# --- CHARTS ROW 2: TIME SERIES & KEYWORDS/N-GRAMS ---
+c4, c5 = st.columns([1.4, 1])
 
-with c3:
+with c4:
     st.subheader("Sentiment Trend Over Time")
     ts_df = df.dropna(subset=["published_dt"]).copy()
     if not ts_df.empty:
@@ -186,41 +288,67 @@ with c3:
             color_discrete_map=COLOR_MAP,
             labels={"time_bucket": "Time (UTC)", "Posts": "Post Volume"},
         )
-        fig_line.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=350)
+        fig_line.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=340)
         st.plotly_chart(fig_line, use_container_width=True)
     else:
         st.info("Not enough timestamped posts for trend plotting.")
 
-with c4:
-    st.subheader("Top TF-IDF Political Keywords")
-    kw_filter = st.selectbox("Filter keywords by sentiment:", ["All", "Positive", "Negative", "Neutral"])
-    kw_df = engine.extract_top_keywords(df, sentiment_filter=kw_filter, top_n=10)
+with c5:
+    st.subheader("Top TF-IDF Political Terms & Phrases")
+    f_col1, f_col2 = st.columns(2)
+    kw_filter = f_col1.selectbox("Sentiment:", ["All", "Positive", "Negative", "Neutral"])
+    ngram_choice = f_col2.selectbox("N-Gram:", ["Unigrams & Bigrams", "Bigrams Only"])
+    ngram_tuple = (2, 2) if ngram_choice == "Bigrams Only" else (1, 2)
+
+    kw_df = engine.extract_top_keywords(df, sentiment_filter=kw_filter, top_n=10, ngram_range=ngram_tuple)
     if not kw_df.empty:
         fig_kw = px.bar(
             kw_df.sort_values("score", ascending=True),
             x="score",
             y="keyword",
             orientation="h",
-            labels={"score": "TF-IDF Importance", "keyword": ""},
+            labels={"score": "TF-IDF Weight", "keyword": ""},
             color_discrete_sequence=["#FF6B35"],
         )
-        fig_kw.update_layout(margin=dict(t=10, b=10, l=10, r=10), height=305)
+        fig_kw.update_layout(margin=dict(t=10, b=10, l=10, r=10), height=285)
         st.plotly_chart(fig_kw, use_container_width=True)
     else:
-        st.info("Collect more posts to extract TF-IDF keyphrases.")
+        st.info("Collect more posts to extract TF-IDF phrases.")
 
 st.divider()
 
-# --- LIVE FEED TABLE ---
-st.subheader("📰 Live Collected Headlines & Posts")
+# --- LIVE FEED TABLE & EXPORT ---
+top_bar_l, top_bar_r = st.columns([3, 1])
+top_bar_l.subheader("📰 Live Collected Headlines & Posts")
+
 sentiment_filter_table = st.multiselect(
     "Filter feed by Sentiment:",
     options=["Positive", "Neutral", "Negative"],
     default=["Positive", "Neutral", "Negative"],
 )
+
 filtered_feed = df[df["sentiment_label"].isin(sentiment_filter_table)][
-    ["published_at", "source_type", "source_name", "sentiment_label", "compound_score", "title", "url"]
-].head(50)
+    [
+        "published_at",
+        "source_type",
+        "source_name",
+        "policy_theme",
+        "emotion_label",
+        "sentiment_label",
+        "compound_score",
+        "title",
+        "url",
+    ]
+].head(75)
+
+csv_bytes = filtered_feed.to_csv(index=False).encode("utf-8")
+top_bar_r.download_button(
+    label="⬇️ Export CSV",
+    data=csv_bytes,
+    file_name=f"{topic.lower().replace(' ', '_')}_sentiment.csv",
+    mime="text/csv",
+    use_container_width=True,
+)
 
 st.dataframe(
     filtered_feed,
@@ -232,23 +360,20 @@ st.dataframe(
         "published_at": "Published (UTC)",
         "source_type": "Channel",
         "source_name": "Publisher / Subreddit",
+        "policy_theme": "Policy Theme",
+        "emotion_label": "Emotion",
         "sentiment_label": "Sentiment",
         "title": "Headline / Post",
     },
 )
 
-if auto_refresh:
-    time.sleep(60)
-    run_ingestion(topic)
-    st.rerun()
-
 # --- CREATED BY & LINKEDIN FOOTER ---
 st.sidebar.divider()
 st.sidebar.markdown(
-    """
+    f"""
     <div style="text-align: center; font-size: 13px; color: #94A3B8;">
-        Created by <b>Shubham Gunjal</b><br>
-        <a href="https://www.linkedin.com/in/shubham-gunjal-561430324" target="_blank" style="color: #0A66C2; font-weight: 600; text-decoration: none;">
+        Created by <b>{CREATOR_NAME}</b><br>
+        <a href="{LINKEDIN_URL}" target="_blank" style="color: #0A66C2; font-weight: 600; text-decoration: none;">
             🔗 Connect on LinkedIn
         </a>
     </div>
@@ -258,13 +383,18 @@ st.sidebar.markdown(
 
 st.divider()
 st.markdown(
-    """
+    f"""
     <div style="text-align: center; padding: 10px; font-size: 14px; color: #94A3B8;">
-        Created by <b style="color: #FAFAFA;">Shubham Gunjal</b> • 
-        <a href="https://www.linkedin.com/in/shubham-gunjal-561430324" target="_blank" style="color: #FF6B35; text-decoration: none;">
+        Created by <b style="color: #FAFAFA;">{CREATOR_NAME}</b> • 
+        <a href="{LINKEDIN_URL}" target="_blank" style="color: #FF6B35; text-decoration: none;">
             LinkedIn Profile
         </a>
     </div>
     """,
     unsafe_allow_html=True,
 )
+
+if auto_refresh:
+    time.sleep(60)
+    run_ingestion(topic, region, max_items)
+    st.rerun()
