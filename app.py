@@ -34,6 +34,48 @@ LINKEDIN_URL = "https://www.linkedin.com/in/shubham-gunjal-561430324"
 CREATOR_NAME = "Shubham Gunjal"
 
 
+def fallback_emotion(text: str, sentiment_label: str) -> str:
+    lower = (text or "").lower()
+    if any(w in lower for w in ["scam", "ghotala", "corruption", "protest", "anger", "outrage", "backlash"]):
+        return "Anger / Protest"
+    if any(w in lower for w in ["controversy", "vivad", "allegations", "debate", "opposition", "clash"]):
+        return "Controversy / Debate"
+    if sentiment_label == "Positive":
+        return "Support / Optimism"
+    if sentiment_label == "Negative":
+        return "Concern / Risk"
+    return "Neutral / Factual"
+
+
+def fallback_theme(text: str) -> str:
+    lower = (text or "").lower()
+    if any(w in lower for w in ["economy", "jobs", "unemployment", "inflation", "budget", "tax", "gdp"]):
+        return "Economy & Jobs"
+    if any(w in lower for w in ["court", "parliament", "bill", "corruption", "scam", "policy", "reform"]):
+        return "Governance & Integrity"
+    if any(w in lower for w in ["road", "metro", "rail", "welfare", "yojana", "vikas", "development"]):
+        return "Infrastructure & Welfare"
+    if any(w in lower for w in ["health", "hospital", "education", "school", "university", "exam"]):
+        return "Healthcare & Education"
+    if any(w in lower for w in ["security", "defense", "border", "police", "foreign", "diplomacy"]):
+        return "Security & Foreign Policy"
+    return "General Politics"
+
+
+def safe_emotion(text: str, sentiment_label: str) -> str:
+    fn = getattr(engine, "detect_emotion", None)
+    if callable(fn):
+        return fn(text, sentiment_label)
+    return fallback_emotion(text, sentiment_label)
+
+
+def safe_theme(text: str) -> str:
+    fn = getattr(engine, "detect_policy_theme", None)
+    if callable(fn):
+        return fn(text)
+    return fallback_theme(text)
+
+
 def run_ingestion(target_topic: str, region_code: str, limit_per_source: int):
     with st.spinner(f"Fetching live news & social posts for '{target_topic}'..."):
         raw_records = collect_live_data(topic=target_topic, region=region_code, max_per_source=limit_per_source)
@@ -46,13 +88,25 @@ def prepare_df(raw_df: pd.DataFrame, source_choice: str) -> pd.DataFrame:
     df = raw_df if source_choice == "All Sources" else raw_df[raw_df["source_type"] == source_choice]
     df = df.copy()
     df["published_dt"] = pd.to_datetime(df["published_at"], errors="coerce", utc=True)
+
     if "emotion_label" not in df.columns or df["emotion_label"].isna().all():
-        df["emotion_label"] = df.apply(
-            lambda r: engine.detect_emotion(r.get("text_clean") or r.get("title", ""), r["sentiment_label"]),
-            axis=1,
-        )
+        df["emotion_label"] = [
+            safe_emotion(
+                (r.get("text_clean") if pd.notna(r.get("text_clean")) else "")
+                or (r.get("title") if pd.notna(r.get("title")) else ""),
+                r.get("sentiment_label", "Neutral"),
+            )
+            for _, r in df.iterrows()
+        ]
+
     if "policy_theme" not in df.columns or df["policy_theme"].isna().all():
-        df["policy_theme"] = df["title"].fillna("").apply(engine.detect_policy_theme)
+        df["policy_theme"] = [
+            safe_theme(
+                (r.get("text_clean") if pd.notna(r.get("text_clean")) else "")
+                or (r.get("title") if pd.notna(r.get("title")) else "")
+            )
+            for _, r in df.iterrows()
+        ]
     return df
 
 
@@ -83,8 +137,8 @@ region = st.sidebar.selectbox("News Region", ["IN", "US"], index=0)
 max_items = st.sidebar.slider("Max Posts per Source", min_value=10, max_value=50, value=30, step=5)
 
 col_btn1, col_btn2 = st.sidebar.columns(2)
-fetch_clicked = col_btn1.button("🔄 Fetch Live", use_container_width=True, type="primary")
-clear_clicked = col_btn2.button("🗑️ Reset Topic", use_container_width=True)
+fetch_clicked = col_btn1.button("🔄 Fetch Live", width="stretch", type="primary")
+clear_clicked = col_btn2.button("🗑️ Reset Topic", width="stretch")
 
 auto_refresh = st.sidebar.toggle("Auto-Refresh Stream (60s)", value=False)
 
@@ -95,17 +149,17 @@ sample_text = st.sidebar.text_area(
     placeholder="e.g., New welfare yojana and infrastructure vikas boost jobs across districts.",
     height=85,
 )
-if st.sidebar.button("Analyze Text", use_container_width=True) and sample_text.strip():
+if st.sidebar.button("Analyze Text", width="stretch") and sample_text.strip():
     res = engine.predict_single(sample_text.strip())
     badge_color = COLOR_MAP[res["sentiment_label"]]
+    emo_out = res.get("emotion_label") or safe_emotion(sample_text.strip(), res["sentiment_label"])
+    theme_out = res.get("policy_theme") or safe_theme(sample_text.strip())
     st.sidebar.markdown(
         f"**Sentiment:** <span style='color:{badge_color};font-weight:700'>{res['sentiment_label']}</span> "
         f"(Compound: `{res['compound_score']}`)",
         unsafe_allow_html=True,
     )
-    st.sidebar.caption(
-        f"Emotion: {res['emotion_label']} | Theme: {res['policy_theme']}"
-    )
+    st.sidebar.caption(f"Emotion: {emo_out} | Theme: {theme_out}")
 
 if clear_clicked and topic.strip():
     db.clear_topic(topic)
@@ -210,7 +264,7 @@ if compare_mode and compare_topic.strip():
             labels={"Count": "Post Volume", "sentiment_label": "Sentiment"},
         )
         fig_h2h.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=340)
-        st.plotly_chart(fig_h2h, use_container_width=True)
+        st.plotly_chart(fig_h2h, width="stretch")
         st.divider()
 
 # --- CHARTS ROW 1: SENTIMENT & EMOTION ---
@@ -229,7 +283,7 @@ with c1:
         color_discrete_map=COLOR_MAP,
     )
     fig_pie.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=330)
-    st.plotly_chart(fig_pie, use_container_width=True)
+    st.plotly_chart(fig_pie, width="stretch")
 
 with c2:
     st.subheader("Public Emotion Breakdown")
@@ -244,7 +298,7 @@ with c2:
         labels={"Count": "Posts", "Emotion": ""},
     )
     fig_emo.update_layout(showlegend=False, margin=dict(t=20, b=20, l=10, r=10), height=330)
-    st.plotly_chart(fig_emo, use_container_width=True)
+    st.plotly_chart(fig_emo, width="stretch")
 
 with c3:
     st.subheader("Policy & Issue Themes")
@@ -264,7 +318,7 @@ with c3:
         labels={"policy_theme": "", "Count": "Posts", "sentiment_label": "Sentiment"},
     )
     fig_theme.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=330)
-    st.plotly_chart(fig_theme, use_container_width=True)
+    st.plotly_chart(fig_theme, width="stretch")
 
 # --- CHARTS ROW 2: TIME SERIES & KEYWORDS/N-GRAMS ---
 c4, c5 = st.columns([1.4, 1])
@@ -289,7 +343,7 @@ with c4:
             labels={"time_bucket": "Time (UTC)", "Posts": "Post Volume"},
         )
         fig_line.update_layout(margin=dict(t=20, b=20, l=10, r=10), height=340)
-        st.plotly_chart(fig_line, use_container_width=True)
+        st.plotly_chart(fig_line, width="stretch")
     else:
         st.info("Not enough timestamped posts for trend plotting.")
 
@@ -311,7 +365,7 @@ with c5:
             color_discrete_sequence=["#FF6B35"],
         )
         fig_kw.update_layout(margin=dict(t=10, b=10, l=10, r=10), height=285)
-        st.plotly_chart(fig_kw, use_container_width=True)
+        st.plotly_chart(fig_kw, width="stretch")
     else:
         st.info("Collect more posts to extract TF-IDF phrases.")
 
@@ -347,12 +401,12 @@ top_bar_r.download_button(
     data=csv_bytes,
     file_name=f"{topic.lower().replace(' ', '_')}_sentiment.csv",
     mime="text/csv",
-    use_container_width=True,
+    width="stretch",
 )
 
 st.dataframe(
     filtered_feed,
-    use_container_width=True,
+    width="stretch",
     hide_index=True,
     column_config={
         "url": st.column_config.LinkColumn("Source Link", display_text="Open"),
