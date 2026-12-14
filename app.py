@@ -37,9 +37,9 @@ CREATOR_NAME = "Shubham Gunjal"
 
 def fallback_emotion(text: str, sentiment_label: str) -> str:
     lower = (text or "").lower()
-    if any(w in lower for w in ["scam", "ghotala", "corruption", "protest", "anger", "outrage", "backlash"]):
+    if any(w in lower for w in ["scam", "ghotala", "corruption", "protest", "anger", "outrage", "backlash", "आंदोलन", "मोर्चा", "भ्रष्टाचार", "घोटाला", "निषेध"]):
         return "Anger / Protest"
-    if any(w in lower for w in ["controversy", "vivad", "allegations", "debate", "opposition", "clash"]):
+    if any(w in lower for w in ["controversy", "vivad", "allegations", "debate", "opposition", "clash", "विवाद", "आरोप", "टीका", "विरोध"]):
         return "Controversy / Debate"
     if sentiment_label == "Positive":
         return "Support / Optimism"
@@ -50,15 +50,15 @@ def fallback_emotion(text: str, sentiment_label: str) -> str:
 
 def fallback_theme(text: str) -> str:
     lower = (text or "").lower()
-    if any(w in lower for w in ["economy", "jobs", "unemployment", "inflation", "budget", "tax", "gdp"]):
+    if any(w in lower for w in ["economy", "jobs", "unemployment", "inflation", "budget", "tax", "gdp", "अर्थव्यवस्था", "रोजगार", "बेरोजगारी", "महंगाई", "महागाई", "बजट", "अर्थसंकल्प"]):
         return "Economy & Jobs"
-    if any(w in lower for w in ["court", "parliament", "bill", "corruption", "scam", "policy", "reform"]):
+    if any(w in lower for w in ["court", "parliament", "bill", "corruption", "scam", "policy", "reform", "भ्रष्टाचार", "घोटाला", "सरकार", "संसद", "निवडणूक", "चुनाव"]):
         return "Governance & Integrity"
-    if any(w in lower for w in ["road", "metro", "rail", "welfare", "yojana", "vikas", "development"]):
+    if any(w in lower for w in ["road", "metro", "rail", "welfare", "yojana", "vikas", "development", "विकास", "योजना", "मेट्रो", "रस्ते", "सड़क"]):
         return "Infrastructure & Welfare"
-    if any(w in lower for w in ["health", "hospital", "education", "school", "university", "exam"]):
+    if any(w in lower for w in ["health", "hospital", "education", "school", "university", "exam", "शिक्षा", "शिक्षण", "आरोग्य", "स्वास्थ्य", "अस्पताल", "रुग्णालय"]):
         return "Healthcare & Education"
-    if any(w in lower for w in ["security", "defense", "border", "police", "foreign", "diplomacy"]):
+    if any(w in lower for w in ["security", "defense", "border", "police", "foreign", "diplomacy", "सुरक्षा", "पोलीस", "पुलिस", "सीमा"]):
         return "Security & Foreign Policy"
     return "General Politics"
 
@@ -111,7 +111,7 @@ def safe_extract_keywords(
         stop_words="english",
         ngram_range=ngram_tuple,
         max_features=250,
-        token_pattern=r"(?u)\b[a-zA-Z]{3,}\b",
+        token_pattern=r"(?u)\b(?:[a-zA-Z]{3,}|[\u0900-\u097F]{2,})\b",
     )
     try:
         tfidf_matrix = vectorizer.fit_transform(subset["title"].fillna(""))
@@ -123,7 +123,7 @@ def safe_extract_keywords(
 
 
 def run_ingestion(target_topic: str, region_code: str, limit_per_source: int):
-    with st.spinner(f"Fetching live news & social posts for '{target_topic}'..."):
+    with st.spinner(f"Fetching live news & social posts for '{target_topic}' ({region_code})..."):
         raw_records = collect_live_data(topic=target_topic, region=region_code, max_per_source=limit_per_source)
         scored_records = engine.enrich_records(raw_records)
         added = db.insert_records(scored_records)
@@ -158,19 +158,45 @@ def prepare_df(raw_df: pd.DataFrame, source_choice: str) -> pd.DataFrame:
 
 # --- SIDEBAR CONTROLS ---
 st.sidebar.title("🗳️ Live Control Panel")
-st.sidebar.markdown("Monitor live political sentiment, policy themes, emotions & head-to-head trends.")
+st.sidebar.markdown("Monitor English, Hindi & Marathi political news, emotions, themes & trends.")
 
-preset_topics = [
-    "Indian Elections",
-    "Union Budget India",
-    "One Nation One Election",
-    "AI Regulation Policy",
-    "Custom Topic...",
+region_options = [
+    "IN (English)",
+    "IN (Hindi - हिंदी)",
+    "IN (Marathi - मराठी)",
+    "US (English)",
 ]
+region = st.sidebar.selectbox("News Region & Language", region_options, index=0)
+
+if region == "IN (Hindi - हिंदी)":
+    preset_topics = [
+        "भारतीय राजनीति",
+        "केंद्रीय बजट",
+        "महाराष्ट्र राजनीति",
+        "रोजगार और महंगाई",
+        "Custom Topic...",
+    ]
+elif region == "IN (Marathi - मराठी)":
+    preset_topics = [
+        "महाराष्ट्र राजकारण",
+        "पुणे विकास",
+        "मुंबई महापालिका",
+        "शेतकरी योजना",
+        "Custom Topic...",
+    ]
+else:
+    preset_topics = [
+        "Indian Elections",
+        "Union Budget India",
+        "Maharashtra Politics",
+        "One Nation One Election",
+        "Custom Topic...",
+    ]
+
 selected_preset = st.sidebar.selectbox("Primary Political Topic", preset_topics)
 
 if selected_preset == "Custom Topic...":
-    topic = st.sidebar.text_input("Enter Primary Topic / Leader / Bill", value="Maharashtra Politics")
+    topic = st.sidebar.text_input("Enter Topic (English / हिंदी / मराठी)", value="Maharashtra Politics")
 else:
     topic = selected_preset
 
@@ -179,7 +205,6 @@ compare_topic = ""
 if compare_mode:
     compare_topic = st.sidebar.text_input("Compare Against Topic / Leader / Party", value="Opposition Policy India")
 
-region = st.sidebar.selectbox("News Region", ["IN", "US"], index=0)
 max_items = st.sidebar.slider("Max Posts per Source", min_value=10, max_value=50, value=30, step=5)
 
 col_btn1, col_btn2 = st.sidebar.columns(2)
@@ -189,10 +214,10 @@ clear_clicked = col_btn2.button("🗑️ Reset Topic", width="stretch")
 auto_refresh = st.sidebar.toggle("Auto-Refresh Stream (60s)", value=False)
 
 st.sidebar.divider()
-st.sidebar.subheader("🧪 Live Text Tester")
+st.sidebar.subheader("🧪 Live Multilingual Text Tester")
 sample_text = st.sidebar.text_area(
-    "Test any political statement or headline:",
-    placeholder="e.g., New welfare yojana and infrastructure vikas boost jobs across districts.",
+    "Test any English, Hindi, or Marathi statement:",
+    placeholder="e.g., महाराष्ट्रात नवीन मेट्रो आणि विकास योजनेला मोठे समर्थन / New reform boosts jobs.",
     height=85,
 )
 if st.sidebar.button("Analyze Text", width="stretch") and sample_text.strip():
@@ -221,10 +246,10 @@ if fetch_clicked or existing_df.empty:
 
 # --- HEADER ---
 st.title("📊 Real-Time Political Sentiment Analyzer")
-st.caption(f"Primary Topic: **{topic}** | Last Updated: `{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}`")
+st.caption(f"Primary Topic: **{topic}** | Feed: **{region}** | Updated: `{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}`")
 
 if existing_df.empty:
-    st.warning("No live articles or posts found for this query right now. Try a broader keyword or click 'Fetch Live'.")
+    st.warning("No live articles or posts found for this query right now. Try another keyword or click 'Fetch Live'.")
     st.stop()
 
 source_options = ["All Sources"] + sorted(existing_df["source_type"].unique().tolist())
