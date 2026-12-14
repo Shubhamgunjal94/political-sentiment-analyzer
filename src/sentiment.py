@@ -156,6 +156,11 @@ class PoliticalSentimentEngine:
         top_n: int = 12,
         ngram_range: tuple = (1, 2),
     ) -> pd.DataFrame:
+        if isinstance(ngram_range, list):
+            ngram_range = tuple(ngram_range)
+        elif not isinstance(ngram_range, tuple) or len(ngram_range) != 2:
+            ngram_range = (1, 2)
+
         if df.empty:
             return pd.DataFrame(columns=["keyword", "score"])
         subset = df if not sentiment_filter or sentiment_filter == "All" else df[df["sentiment_label"] == sentiment_filter]
