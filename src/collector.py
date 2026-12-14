@@ -1,4 +1,3 @@
-
 import re
 import html
 from datetime import datetime, timezone
@@ -11,6 +10,13 @@ import requests
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PoliticalSentimentBot/1.0"
+}
+
+REGION_CONFIG = {
+    "IN (English)": {"hl": "en-IN", "gl": "IN", "ceid": "IN:en", "label": "News (English)"},
+    "IN (Hindi - हिंदी)": {"hl": "hi", "gl": "IN", "ceid": "IN:hi", "label": "News (Hindi)"},
+    "IN (Marathi - मराठी)": {"hl": "mr", "gl": "IN", "ceid": "IN:mr", "label": "News (Marathi)"},
+    "US (English)": {"hl": "en-US", "gl": "US", "ceid": "US:en", "label": "News (US)"},
 }
 
 
@@ -42,13 +48,14 @@ def parse_timestamp(entry) -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def fetch_google_news_rss(topic: str, region: str = "IN", max_items: int = 35) -> List[Dict]:
-    """Fetches real-time political news headlines via Google News RSS (no API key needed)."""
+def fetch_google_news_rss(topic: str, region: str = "IN (English)", max_items: int = 35) -> List[Dict]:
+    """Fetches real-time political news headlines via Google News RSS across English, Hindi, and Marathi."""
+    cfg = REGION_CONFIG.get(region)
+    if not cfg:
+        cfg = REGION_CONFIG["IN (English)"] if region == "IN" else REGION_CONFIG["US (English)"]
+
     encoded = quote_plus(topic)
-    if region == "IN":
-        url = f"https://news.google.com/rss/search?q={encoded}&hl=en-IN&gl=IN&ceid=IN:en"
-    else:
-        url = f"https://news.google.com/rss/search?q={encoded}&hl=en-US&gl=US&ceid=US:en"
+    url = f"https://news.google.com/rss/search?q={encoded}&hl={cfg['hl']}&gl={cfg['gl']}&ceid={cfg['ceid']}"
 
     records = []
     try:
@@ -68,7 +75,7 @@ def fetch_google_news_rss(topic: str, region: str = "IN", max_items: int = 35) -
             records.append(
                 {
                     "topic": topic.strip(),
-                    "source_type": "News Article",
+                    "source_type": cfg["label"],
                     "source_name": source_name,
                     "title": title,
                     "text_clean": combined,
@@ -122,7 +129,7 @@ def fetch_reddit_rss(topic: str, max_items: int = 35) -> List[Dict]:
     return records
 
 
-def collect_live_data(topic: str, region: str = "IN", max_per_source: int = 35) -> List[Dict]:
+def collect_live_data(topic: str, region: str = "IN (English)", max_per_source: int = 35) -> List[Dict]:
     news = fetch_google_news_rss(topic=topic, region=region, max_items=max_per_source)
     social = fetch_reddit_rss(topic=topic, max_items=max_per_source)
     return news + social
