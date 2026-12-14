@@ -2,6 +2,7 @@ import time
 from datetime import datetime
 import pandas as pd
 import plotly.express as px
+from sklearn.feature_extraction.text import TfidfVectorizer
 import streamlit as st
 
 from src.collector import collect_live_data
@@ -74,6 +75,51 @@ def safe_theme(text: str) -> str:
     if callable(fn):
         return fn(text)
     return fallback_theme(text)
+
+
+def safe_extract_keywords(
+    df_in: pd.DataFrame,
+    sentiment_filter: str = "All",
+    top_n: int = 10,
+    ngram_tuple: tuple = (1, 2),
+) -> pd.DataFrame:
+    if isinstance(ngram_tuple, list) and len(ngram_tuple) == 2:
+        ngram_tuple = (int(ngram_tuple[0]), int(ngram_tuple[1]))
+    elif not isinstance(ngram_tuple, tuple) or len(ngram_tuple) != 2:
+        ngram_tuple = (1, 2)
+
+    try:
+        fn = getattr(engine, "extract_top_keywords", None)
+        if callable(fn):
+            res = fn(df_in, sentiment_filter=sentiment_filter, top_n=top_n, ngram_range=ngram_tuple)
+            if isinstance(res, pd.DataFrame):
+                return res
+    except TypeError:
+        pass
+
+    if df_in is None or df_in.empty:
+        return pd.DataFrame(columns=["keyword", "score"])
+    subset = (
+        df_in
+        if not sentiment_filter or sentiment_filter == "All"
+        else df_in[df_in["sentiment_label"] == sentiment_filter]
+    )
+    if len(subset) < 2:
+        return pd.DataFrame(columns=["keyword", "score"])
+
+    vectorizer = TfidfVectorizer(
+        stop_words="english",
+        ngram_range=ngram_tuple,
+        max_features=250,
+        token_pattern=r"(?u)\b[a-zA-Z]{3,}\b",
+    )
+    try:
+        tfidf_matrix = vectorizer.fit_transform(subset["title"].fillna(""))
+        mean_scores = tfidf_matrix.mean(axis=0).A1
+        terms = vectorizer.get_feature_names_out()
+        return pd.DataFrame({"keyword": terms, "score": mean_scores}).sort_values("score", ascending=False).head(top_n)
+    except ValueError:
+        return pd.DataFrame(columns=["keyword", "score"])
 
 
 def run_ingestion(target_topic: str, region_code: str, limit_per_source: int):
@@ -354,7 +400,7 @@ with c5:
     ngram_choice = f_col2.selectbox("N-Gram:", ["Unigrams & Bigrams", "Bigrams Only"])
     ngram_tuple = (2, 2) if ngram_choice == "Bigrams Only" else (1, 2)
 
-    kw_df = engine.extract_top_keywords(df, sentiment_filter=kw_filter, top_n=10, ngram_range=ngram_tuple)
+    kw_df = safe_extract_keywords(df, sentiment_filter=kw_filter, top_n=10, ngram_tuple=ngram_tuple)
     if not kw_df.empty:
         fig_kw = px.bar(
             kw_df.sort_values("score", ascending=True),
