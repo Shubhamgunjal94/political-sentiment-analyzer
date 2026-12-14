@@ -4,7 +4,6 @@ from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 from sklearn.feature_extraction.text import TfidfVectorizer
 
 
-# Political + Hinglish/Indian civic domain lexicon weights
 POLITICAL_LEXICON_UPDATES = {
     "scam": -3.2,
     "ghotala": -3.2,
